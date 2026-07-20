@@ -51,8 +51,31 @@ npx expo start      # dev server for the dev-client build / Expo Go*
 requires a dev build — that's an OS-level restriction, not a config flag.
 
 `.env` holds `EXPO_PUBLIC_SUPABASE_URL` / `EXPO_PUBLIC_SUPABASE_ANON_KEY`
-(git-ignored; same values as the web `.env.local`, and committed for cloud
-builds in `eas.json` env blocks — the anon key is publishable by design).
+(git-ignored; same values as the web `.env.local`). It only serves **local**
+`expo start` — it is no longer the source for builds or OTA updates.
+
+Cloud builds and updates read the same two vars from the EAS project
+environments (`development` / `preview` / `production`), created with
+`eas env:create` and wired via `"environment"` on each `eas.json` build
+profile. Visibility is `plaintext` on purpose: `eas update` bundles
+*locally*, so the CLI has to read the values back — a `secret` variable is
+never readable off EAS's build servers and would silently produce a bundle
+with an undefined Supabase URL. `EXPO_PUBLIC_*` vars are inlined into the
+JS bundle and shipped to every device anyway, so they are not secrets.
+
+Always publish with the environment named explicitly:
+
+```bash
+npx eas-cli update --branch preview --environment preview --message "..."
+npx eas-cli env:list --environment preview   # inspect what's set
+```
+
+**Gotcha (cost a confusing debug loop):** Metro's transform cache keys on
+source, not on env — changing an `EXPO_PUBLIC_*` value and re-exporting
+silently reuses the *previously inlined* value and even reproduces the same
+bundle hash. Pass `--clear-cache` to `eas update` whenever env values may
+have changed, and verify what actually shipped by grepping the emitted
+bundle: `grep -c '<your-project-ref>' dist/_expo/static/js/android/*.hbc`.
 
 ## Architecture notes (the invariants)
 
