@@ -23,6 +23,9 @@ playwright-report/
 # Mobile build outputs (produced by EAS locally, not source; mobile/.gitignore covers android/ios/env)
 *.apk
 *.aab
+# ...except the APK the web app hands out from its "Get the mobile app" button,
+# which is deployed as a static asset (see public/downloads/README.md).
+!public/downloads/*.apk
 
 # Design mockup exports (kept local, not app source)
 Momentum Mobile Redesign.html

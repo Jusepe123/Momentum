@@ -1,5 +1,6 @@
 import { NavLink, Navigate, Outlet, useNavigate } from 'react-router-dom'
 import { Logo } from '../../components/brand'
+import { GetAppButton } from '../../components/GetAppButton'
 import { Spinner } from '../../components/ui'
 import { supabase } from '../../lib/supabase'
 import { AvatarButton } from '../profile/AvatarButton'
@@ -52,6 +53,7 @@ export function ProtectedLayout() {
             </div>
           </div>
           <div className="flex items-center gap-4">
+            <GetAppButton />
             <button
               onClick={signOut}
               className="text-sm text-ink-dim transition-colors duration-200 hover:text-ink"
