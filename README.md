@@ -1,32 +1,40 @@
-# React + TypeScript + Vite
+# Momentum
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+A training tracker for strength, running, and swimming. It turns every session into a single training-load value, monitors ACWR, and tracks sport-specific progress.
 
-Currently, two official plugins are available:
+## Deploy to Vercel
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Import this repository in Vercel with the repository root as the project root. Vercel detects the Vite app and uses the checked-in configuration:
 
-## React Compiler
+- Build command: `npm run build`
+- Output directory: `dist`
+- Node.js: 20.19 or newer
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Set these environment variables for **Production**, **Preview**, and **Development** before deploying:
 
-## Expanding the Oxlint configuration
+| Name | Value |
+| --- | --- |
+| `VITE_SUPABASE_URL` | Your Supabase project URL |
+| `VITE_SUPABASE_ANON_KEY` | Your Supabase anon/publishable key |
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
+The variables are embedded into the client build, so use only the publishable Supabase key and never a service-role key. Add each Vercel deployment URL to Supabase Auth's allowed redirect URLs if you later add email-link or OAuth flows.
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+`vercel.json` includes the SPA fallback required for React Router deep links such as `/sessions` and `/routines`. Static assets, including `public/downloads/momentum.apk`, are served from the filesystem before the fallback.
+
+## Local development
+
+```bash
+cp .env.example .env.local
+npm install
+npm run dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Run the production checks with:
+
+```bash
+npm run build
+npm test
+npm run lint
+```
+
+The build validates `public/downloads/momentum.apk`, because the site exposes it as a download. See [`public/downloads/README.md`](public/downloads/README.md) when refreshing that file.

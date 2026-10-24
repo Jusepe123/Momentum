@@ -1,0 +1,33 @@
+[mcp_servers.supabase]
+command = "cmd"
+args = [
+    "/c",
+    "npx",
+    "-y",
+    "@supabase/mcp-server-supabase@latest",
+    "--project-ref=ndsbamktgmpjkmjmscae",
+]
+
+[mcp_servers.supabase.tools.list_migrations]
+approval_mode = "approve"
+
+[mcp_servers.supabase.tools.list_tables]
+approval_mode = "approve"
+
+[mcp_servers.supabase.tools.apply_migration]
+approval_mode = "approve"
+
+[mcp_servers.supabase.tools.execute_sql]
+approval_mode = "approve"
+
+[mcp_servers.supabase.tools.get_advisors]
+approval_mode = "approve"
+
+[mcp_servers.supabase.tools.generate_typescript_types]
+approval_mode = "approve"
+
+[mcp_servers.supabase.tools.get_publishable_keys]
+approval_mode = "approve"
+
+[mcp_servers.supabase.tools.get_project_url]
+approval_mode = "approve"
