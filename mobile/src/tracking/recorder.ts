@@ -2,6 +2,8 @@ import * as Location from 'expo-location'
 import { Alert, PermissionsAndroid, Platform } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { LOCATION_TASK } from './locationTask'
+import { pruneTracks } from './trackStore'
+import { listPending } from '../upload/pending'
 import { flushSnapshot, useRunStore, type RecorderSport } from './store'
 import { dismissRunNotification, updateRunNotification } from './notification'
 import { activeElapsedMs } from '../lib/geo/elapsed'
@@ -47,7 +49,10 @@ export async function startRecording(sport: RecorderSport): Promise<StartResult>
   try {
     await Location.startLocationUpdatesAsync(LOCATION_TASK, {
       accuracy: Location.Accuracy.BestForNavigation,
-      timeInterval: 3000,
+      timeInterval: 1000,
+      // With the screen off, hand fixes over in ~5 s batches: each delivery is
+      // an Android job, and one per second risks being throttled.
+      deferredUpdatesInterval: 5000,
       // Time-driven (not movement-driven) so batches keep arriving while
       // standing still — the jitter gate discards the noise, and the shade
       // notification's clock keeps ticking at a red light.
@@ -77,7 +82,8 @@ export function startRun(): Promise<StartResult> {
 }
 
 /** Pause leaves the GPS/foreground service running on purpose — restarting an
- *  FGS from the background is unreliable; the store just discards points. */
+ *  FGS from the background is unreliable; the store ignores fixes taken while
+ *  paused. */
 export function pauseRun() {
   useRunStore.getState().pause(Date.now())
   const { distance, segments, sport } = useRunStore.getState()
@@ -112,7 +118,28 @@ export function refreshRunNotification() {
   )
 }
 
+/** How long Finish waits for GPS fixes that Android hasn't delivered yet. */
+const DRAIN_TIMEOUT_MS = 3000
+
+/** Resolves once a fix taken after `endedAt` has arrived (so nothing earlier
+ *  is still in transit), or after the timeout. */
+async function drainFixes(endedAt: number) {
+  const deadline = Date.now() + DRAIN_TIMEOUT_MS
+  while (Date.now() < deadline) {
+    const { lastFixAt, clockOffsetMs } = useRunStore.getState().distance
+    if (lastFixAt !== null && clockOffsetMs !== null && lastFixAt + clockOffsetMs >= endedAt) return
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+}
+
 export async function finishRun() {
+  // Close the segment first and stay 'paused' while late fixes land: a kill
+  // here resurrects a paused run with its time intact, never a lost one.
+  useRunStore.getState().pause(Date.now())
+  await flushSnapshot()
+  const { segments } = useRunStore.getState()
+  await drainFixes(segments[segments.length - 1]?.endedAt ?? 0)
+
   useRunStore.getState().finish(Date.now())
   // Make sure 'finished' is on disk before anything else can kill the app.
   await flushSnapshot()
@@ -138,6 +165,9 @@ export async function reconcileOnLaunch() {
     await stopTracking()
     await dismissRunNotification()
   }
+  const { trackKey } = useRunStore.getState()
+  const pending = await listPending()
+  void pruneTracks([trackKey, ...pending.map((r) => r.trackKey)])
 }
 
 async function maybeExplainBatterySettings() {

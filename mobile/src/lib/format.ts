@@ -15,6 +15,12 @@ export function formatElapsed(ms: number): string {
   return h > 0 ? `${h}:${mm}:${ss}` : `${m}:${ss}`
 }
 
+/** Minutes to 0.1, the precision of sessions.duration_min. Whole minutes would
+ *  shift the saved pace of a short run by several seconds per km. */
+export function durationMin(ms: number): number {
+  return Math.max(0.1, Math.round(ms / 6000) / 10)
+}
+
 /**
  * Average pace as m:ss per km. Returns '—:—' until there is enough signal
  * (≥100 m and ≥30 s) for the number to mean anything.

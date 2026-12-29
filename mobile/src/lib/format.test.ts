@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatElapsed, formatKm, formatPace, formatSpeedKmH } from './format'
+import { durationMin, formatElapsed, formatKm, formatPace, formatSpeedKmH } from './format'
 
 describe('formatKm', () => {
   it('renders metres as km with 2 decimals', () => {
@@ -49,5 +49,12 @@ describe('formatSpeedKmH', () => {
     expect(formatSpeedKmH(1800000, 15000)).toBe('30.0')
     // node -e: 4000 m in 900000 ms (15 min) → 16.0 km/h
     expect(formatSpeedKmH(900000, 4000)).toBe('16.0')
+  })
+})
+
+describe('durationMin', () => {
+  it('keeps one decimal so short-run pace stays right', () => {
+    expect(durationMin(1350000)).toBe(22.5) // 22:30
+    expect(durationMin(1000)).toBe(0.1) // the column must be > 0
   })
 })

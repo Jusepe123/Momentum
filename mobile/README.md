@@ -34,9 +34,20 @@ the pending queue; "Upload saved runs" appears on the start screen.
 ## Field calibration
 
 Run a route of known length. If the recorded distance is off by more than
-~3%, tune `DEFAULT_FILTER` in `src/lib/geo/distance.ts` (accuracy gate 25 m,
-jitter gate 5 m, teleport gate 12.5 m/s). Tests pin the *semantics*; the
-thresholds are calibration. Rebuild the preview APK after tuning.
+~3%, read that run's row in `session_tracks` before touching any threshold.
+`stats` says where metres went:
+
+| Counter | High value means |
+|---|---|
+| `startDelayMs` | Started before the GPS was ready |
+| `maxGapMs` | Android stopped delivering fixes (check Battery → Unrestricted) |
+| `weak` | Poor signal: fixes worse than 25 m were dropped |
+| `jumps` | Bad fixes that were caught and skipped |
+| `stale` | Android re-delivered old fixes (harmless, ignored) |
+
+`raw` holds every fix, rejected ones included, so the run can be replayed.
+Thresholds live in `RUN_FILTER` / `BIKE_FILTER` in `src/lib/geo/distance.ts`;
+tests pin the *semantics*. Tuning is JS-only: ship it with `eas update`.
 
 ## Development
 
@@ -86,5 +97,14 @@ bundle: `grep -c '<your-project-ref>' dist/_expo/static/js/android/*.hbc`.
 - Upload is idempotent: `sessions.id` is a client UUID minted at finish and
   kept in the persisted snapshot; retries treat unique violations as success.
 - Pause never stops the foreground service (Android 12+ can't reliably
-  restart it from the background); ingest just discards points while paused.
+  restart it from the background); fixes taken while paused are ignored.
+- A fix counts by when it was **taken**, not when it arrived: Android delivers
+  late with the screen off. Finish therefore waits up to 3 s for late fixes.
+  GPS and phone clocks may differ; `foldFixes` estimates the offset.
+- One impossible jump never moves the anchor; the next fix decides who was right.
+- Raw tracks live in their own AsyncStorage chunks (`run_track:*`), never in
+  `run_snapshot`, and are deleted only after upload or discard.
+- Upload order is session → cardio details → track. A failed track keeps the
+  session and leaves the run queued. Migration 0007 must be applied before
+  shipping this version, or runs stay queued.
 - Never write `unified_load` — DB-generated column.

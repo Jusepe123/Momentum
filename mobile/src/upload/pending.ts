@@ -1,4 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
+import type { FilterStats } from '../lib/geo/distance'
+import type { Segment } from '../lib/geo/elapsed'
+import { deleteTrack } from '../tracking/trackStore'
 
 /**
  * Finished-but-not-uploaded runs. A run is appended BEFORE its first upload
@@ -15,6 +18,16 @@ export interface PendingRun {
   distanceM: number
   rpe: number
   notes: string
+  /** Raw GPS track in trackStore. Absent on runs queued by older versions. */
+  trackKey?: string | null
+  trackStats?: TrackStats
+}
+
+/** Saved beside the raw track: enough to explain or replay the distance. */
+export type TrackStats = FilterStats & {
+  clockOffsetMs: number | null
+  segments: Segment[]
+  distanceM: number
 }
 
 const KEY = 'pending_runs'
@@ -49,4 +62,6 @@ export async function addPending(run: PendingRun): Promise<void> {
 export async function removePending(id: string): Promise<void> {
   const list = await listPending()
   await AsyncStorage.setItem(KEY, JSON.stringify(list.filter((r) => r.id !== id)))
+  const trackKey = list.find((r) => r.id === id)?.trackKey
+  if (trackKey) await deleteTrack(trackKey)
 }

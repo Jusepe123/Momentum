@@ -355,8 +355,8 @@ function SessionForm({ existing }: { existing?: SessionWithDetails }) {
                 aria-label="Duration in minutes"
                 min={1}
                 max={1440}
-                step="1"
-                inputMode="numeric"
+                step="0.1"
+                inputMode="decimal"
                 placeholder="75"
                 autoFocus
                 value={duration}

@@ -1,5 +1,11 @@
+import { durationMin } from '../lib/format'
 import { supabase } from '../lib/supabase'
+import { readTrack } from '../tracking/trackStore'
+import type { Json } from '../lib/database.types'
 import type { PendingRun } from './pending'
+
+/** Bump when the distance rules change, so saved tracks say which computed them. */
+const FILTER_VERSION = 2
 
 const UNIQUE_VIOLATION = '23505'
 
@@ -20,7 +26,7 @@ export async function uploadRun(run: PendingRun): Promise<void> {
     user_id: auth.user.id,
     sport: run.sport,
     date: run.dateLocal,
-    duration_min: Math.max(1, Math.round(run.activeMs / 60000)),
+    duration_min: durationMin(run.activeMs),
     rpe: run.rpe,
     notes: run.notes.trim() || null,
   })
@@ -31,9 +37,8 @@ export async function uploadRun(run: PendingRun): Promise<void> {
   const { error: detailError } = await supabase
     .from('cardio_details')
     .insert({ session_id: run.id, distance_m: Math.round(run.distanceM) })
-  if (detailError && detailError.code === UNIQUE_VIOLATION) return // fully uploaded earlier
-
-  if (detailError) {
+  // UNIQUE_VIOLATION: the details landed earlier; only the track may be missing.
+  if (detailError && detailError.code !== UNIQUE_VIOLATION) {
     // Don't leave a half-written session behind.
     const { error: rollbackError } = await supabase.from('sessions').delete().eq('id', run.id)
     if (rollbackError) {
@@ -42,5 +47,23 @@ export async function uploadRun(run: PendingRun): Promise<void> {
       )
     }
     throw detailError
+  }
+  await uploadTrack(run)
+}
+
+/** Last on purpose: a failure leaves the session in place and the run queued,
+ *  so a retry only has the track left to send. */
+async function uploadTrack(run: PendingRun): Promise<void> {
+  if (!run.trackKey || !run.trackStats) return
+  const raw = await readTrack(run.trackKey)
+  if (raw.length === 0) return
+  const { error } = await supabase.from('session_tracks').insert({
+    session_id: run.id,
+    filter_version: FILTER_VERSION,
+    raw,
+    stats: run.trackStats as unknown as NonNullable<Json>,
+  })
+  if (error && error.code !== UNIQUE_VIOLATION) {
+    throw new Error(`The session was saved, but its GPS track was not. (${error.message})`)
   }
 }

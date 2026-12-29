@@ -8,6 +8,7 @@ import {
   resumeRun,
   startRecording,
 } from '../../tracking/recorder'
+import { useGpsWarmup } from '../../tracking/useGpsWarmup'
 import { activeElapsedMs } from '../../lib/geo/elapsed'
 import { formatElapsed, formatKm, formatPace, formatSpeedKmH } from '../../lib/format'
 import { Button, ErrorText } from '../../components/ui'
@@ -64,6 +65,7 @@ export function RecorderScreen({
   const elapsedMs = activeElapsedMs(segments, Date.now())
   const hue = sportColor[sport]
   const isIdle = status === 'idle'
+  const gps = useGpsWarmup(isIdle)
 
   async function handleStart() {
     setError(null)
@@ -149,8 +151,23 @@ export function RecorderScreen({
 
       <View style={styles.actions}>
         {error && <ErrorText>{error}</ErrorText>}
-        {status === 'idle' && (
-          <Button title={`Start ${SPORT_LABEL[sport].toLowerCase()}`} onPress={handleStart} busy={starting} />
+        {isIdle && gps.state !== 'off' && (
+          <Text style={styles.gpsText} accessibilityLiveRegion="polite">
+            {gps.state === 'ready'
+              ? `GPS ready · ±${Math.round(gps.accuracyM)} m`
+              : 'Searching for GPS… distance counts once it is found'}
+          </Text>
+        )}
+        {isIdle && (
+          <Button
+            title={
+              gps.state === 'searching'
+                ? 'Start anyway'
+                : `Start ${SPORT_LABEL[sport].toLowerCase()}`
+            }
+            onPress={handleStart}
+            busy={starting}
+          />
         )}
         {status === 'recording' && (
           <View style={styles.actionRow}>
@@ -290,6 +307,12 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     color: colors.inkFaint,
     marginTop: 2,
+  },
+  gpsText: {
+    fontFamily: fonts.textSemi,
+    fontSize: 13,
+    color: colors.inkDim,
+    textAlign: 'center',
   },
   actions: {
     gap: 10,

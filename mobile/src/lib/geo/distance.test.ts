@@ -4,14 +4,15 @@ import {
   BIKE_FILTER,
   DEFAULT_FILTER,
   filterForSport,
+  foldFixes,
   haversineM,
   initialDistanceState,
-  resetAnchor,
   RUN_FILTER,
   type DistanceState,
   type FilterConfig,
   type GeoPoint,
 } from './distance'
+import type { Segment } from './elapsed'
 
 // Along a meridian, metres → degrees is linear: 1 m = 1/(π·R/180) deg with R = 6371000.
 // All expected values below computed with node -e (see repo convention), not by hand.
@@ -46,7 +47,9 @@ describe('advance', () => {
 
   it('ignores fixes with accuracy worse than the gate, even as first fix', () => {
     const s = feed([pt(0, 0, 26)])
-    expect(s).toEqual(initialDistanceState)
+    expect(s.totalM).toBe(0)
+    expect(s.anchor).toBeNull()
+    expect(s.stats.weak).toBe(1)
   })
 
   it('stationary jitter accumulates zero (all displacement below the 5 m gate)', () => {
@@ -82,10 +85,43 @@ describe('advance', () => {
     expect(s2.totalM).toBeCloseTo(10, 6)
   })
 
-  it('treats a non-advancing timestamp as a teleport (no divide-by-zero)', () => {
+  it('drops one bad jump and keeps the good distance around it', () => {
+    // 10 m steps every 3 s with a 60 m sideways spike in the middle.
+    // node -e: 0→10 = 10, spike = 60.8 m / 3 s = 20.3 m/s (> 12.5), 10→30 = 20
+    const s = feed([pt(0, 0), pt(10, 3000), pt(20, 6000, 5, 60), pt(30, 9000)])
+    expect(s.totalM).toBeCloseTo(30, 6)
+    expect(s.stats.jumps).toBe(1)
+    expect(s.candidate).toBeNull()
+  })
+
+  it('survives two unrelated bad jumps in a row', () => {
+    const s = feed([
+      pt(0, 0),
+      pt(10, 3000),
+      pt(20, 6000, 5, 200),
+      pt(30, 9000, 5, -200),
+      pt(40, 12000),
+    ])
+    expect(s.totalM).toBeCloseTo(40, 6)
+    expect(s.stats.jumps).toBe(2)
+  })
+
+  it('ignores a repeated timestamp instead of moving the anchor', () => {
     const s = feed([pt(0, 0), pt(10, 0)])
     expect(s.totalM).toBe(0)
-    expect(s.anchor?.latitude).toBeCloseTo(10 * DEG_PER_M, 12)
+    expect(s.anchor?.latitude).toBe(0)
+    expect(s.stats.stale).toBe(1)
+  })
+
+  it('a re-delivered batch adds nothing', () => {
+    const batch = [pt(0, 0), pt(10, 5000), pt(20, 10000)]
+    const s = feed([...batch, ...batch, pt(30, 15000)])
+    expect(s.totalM).toBeCloseTo(30, 6)
+    expect(s.stats.stale).toBe(3)
+  })
+
+  it('records the longest gap between fixes', () => {
+    expect(feed([pt(0, 0), pt(10, 3000), pt(100, 48000), pt(110, 51000)]).stats.maxGapMs).toBe(45000)
   })
 
   it('keeps exact-boundary values on the accepting side of each gate', () => {
@@ -151,14 +187,71 @@ describe('sport filters (run vs bike teleport gate)', () => {
   })
 })
 
-describe('resetAnchor', () => {
-  it('keeps the total but forgets the anchor, so post-pause movement adds nothing', () => {
-    const during = feed([pt(0, 0), pt(10, 5000)])
-    expect(during.totalM).toBeCloseTo(10, 6)
-    // user pauses, walks 200 m away, resumes
-    const resumed = advance(resetAnchor(during), pt(210, 300000), DEFAULT_FILTER)
-    expect(resumed.totalM).toBeCloseTo(10, 6) // first fix after resume only re-anchors
-    const next = advance(resumed, pt(220, 305000), DEFAULT_FILTER)
-    expect(next.totalM).toBeCloseTo(20, 6) // then normal accumulation continues
+describe('foldFixes (segments and clocks)', () => {
+  const fold = (
+    points: GeoPoint[],
+    segments: Segment[],
+    arrival: number,
+    start: DistanceState = initialDistanceState,
+  ) => foldFixes(start, points, segments, arrival, DEFAULT_FILTER)
+
+  it('movement during a pause never counts', () => {
+    const run: Segment[] = [
+      { startedAt: 0, endedAt: 6000 },
+      { startedAt: 300000, endedAt: null },
+    ]
+    const s = fold(
+      [pt(0, 0), pt(10, 5000), pt(100, 100000), pt(210, 300000), pt(220, 305000)],
+      run,
+      305000,
+    )
+    // 0→10 before the pause, 210→220 after it (node -e: 10 + 10)
+    expect(s.totalM).toBeCloseTo(20, 6)
+    // the pause itself is not a GPS gap
+    expect(s.stats.maxGapMs).toBe(5000)
+  })
+
+  it('counts a fix taken before the end but delivered after it', () => {
+    const live = fold([pt(0, 0)], [{ startedAt: 0, endedAt: null }], 0)
+    const closed: Segment[] = [{ startedAt: 0, endedAt: 10000 }]
+    const s = fold([pt(10, 5000), pt(20, 10000), pt(30, 15000)], closed, 15000, live)
+    // 10 s is on the boundary and counts; 15 s was taken after the end
+    expect(s.totalM).toBeCloseTo(20, 6)
+    expect(s.lastFixAt).toBe(15000)
+  })
+
+  it('works when the GPS clock runs an hour behind the phone', () => {
+    const H = 3600000
+    const seg: Segment[] = [{ startedAt: H, endedAt: H + 10000 }]
+    let s = fold([pt(0, 0)], seg, H)
+    s = fold([pt(10, 5000), pt(20, 10000)], seg, H + 10000, s)
+    s = fold([pt(30, 15000)], seg, H + 15000, s)
+    expect(s.totalM).toBeCloseTo(20, 6)
+  })
+
+  it('works when the GPS clock runs ahead of the phone', () => {
+    const seg: Segment[] = [{ startedAt: 0, endedAt: 10000 }]
+    let s = fold([pt(0, 60000)], seg, 0)
+    s = fold([pt(10, 65000)], seg, 5000, s)
+    s = fold([pt(20, 75000)], seg, 15000, s)
+    expect(s.totalM).toBeCloseTo(10, 6)
+  })
+
+  it('forgets a cached old position once fresh fixes arrive', () => {
+    // Android can hand over the last known position first: 2 km away, 1 h old.
+    // At that age any distance looks plausible, so it must not stay the anchor.
+    const H = 3600000
+    const seg: Segment[] = [{ startedAt: H, endedAt: null }]
+    let s = fold([pt(2000, 0)], seg, H)
+    s = fold([pt(0, H + 3000)], seg, H + 3000, s)
+    s = fold([pt(10, H + 6000)], seg, H + 6000, s)
+    expect(s.totalM).toBeCloseTo(10, 6)
+    expect(s.stats.startDelayMs).toBe(3000)
+  })
+
+  it('reports how long the first usable fix took', () => {
+    const s = fold([pt(0, 5000, 80), pt(20, 20000)], [{ startedAt: 0, endedAt: null }], 20000)
+    expect(s.stats.startDelayMs).toBe(20000)
+    expect(s.stats.weak).toBe(1)
   })
 })

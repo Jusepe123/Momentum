@@ -1,15 +1,15 @@
 import { create } from 'zustand'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import {
-  advance,
   filterForSport,
+  foldFixes,
   initialDistanceState,
-  resetAnchor,
   type DistanceState,
   type GeoPoint,
 } from '../lib/geo/distance'
 import type { Segment } from '../lib/geo/elapsed'
 import { uuid4 } from '../lib/uuid'
+import { appendTrack } from './trackStore'
 
 export type RunStatus = 'idle' | 'recording' | 'paused' | 'finished'
 
@@ -32,6 +32,9 @@ interface Snapshot {
    *  are idempotent. Lives in the snapshot (not component state) so a
    *  process death between finish and upload can't mint a second identity. */
   uploadId: string | null
+  /** Names this run's raw GPS track in trackStore. Minted at START so a
+   *  resurrected run keeps appending to the same track. */
+  trackKey: string | null
 }
 
 const SNAPSHOT_KEY = 'run_snapshot'
@@ -43,6 +46,7 @@ const idleSnapshot: Snapshot = {
   distance: initialDistanceState,
   dateLocal: null,
   uploadId: null,
+  trackKey: null,
 }
 
 interface RunStore extends Snapshot {
@@ -52,8 +56,9 @@ interface RunStore extends Snapshot {
   finish: (now: number) => void
   /** After upload success or discard: back to idle, snapshot cleared. */
   reset: () => void
-  /** Fold a GPS batch; discards silently unless recording. */
-  ingest: (points: GeoPoint[]) => void
+  /** Fold a GPS batch. Fixes count by when they were taken, so a batch that
+   *  arrives after Pause still adds the metres run before it. */
+  ingest: (points: GeoPoint[], arrivedAt: number) => void
   /** Restore a live run from the snapshot. Safe to call repeatedly; the
    *  location task calls it too so a headless (killed-app) runtime resumes
    *  accumulating instead of dropping points. */
@@ -72,6 +77,7 @@ function persist(state: Snapshot) {
     distance: state.distance,
     dateLocal: state.dateLocal,
     uploadId: state.uploadId,
+    trackKey: state.trackKey,
   }
   const payload = JSON.stringify(snap)
   writeChain = writeChain.then(
@@ -101,6 +107,7 @@ export const useRunStore = create<RunStore>()((set, get) => ({
       distance: initialDistanceState,
       dateLocal,
       uploadId: null,
+      trackKey: uuid4(),
     }
     set(next)
     persist(next)
@@ -115,13 +122,11 @@ export const useRunStore = create<RunStore>()((set, get) => ({
   },
 
   resume: (now) => {
-    const { status, segments, distance } = get()
+    const { status, segments } = get()
     if (status !== 'paused') return
     set({
       status: 'recording',
       segments: [...segments, { startedAt: now, endedAt: null }],
-      // Movement during the pause must never count.
-      distance: resetAnchor(distance),
     })
     persist(get())
   },
@@ -139,11 +144,13 @@ export const useRunStore = create<RunStore>()((set, get) => ({
     writeChain = writeChain.then(() => AsyncStorage.removeItem(SNAPSHOT_KEY).catch(() => {}))
   },
 
-  ingest: (points) => {
-    if (get().status !== 'recording') return
-    const cfg = filterForSport(get().sport)
-    const distance = points.reduce((d, p) => advance(d, p, cfg), get().distance)
-    set({ distance })
+  ingest: (points, arrivedAt) => {
+    const { status, sport, segments, trackKey } = get()
+    if (status !== 'recording' && status !== 'paused') return
+    if (trackKey) appendTrack(trackKey, points)
+    set({
+      distance: foldFixes(get().distance, points, segments, arrivedAt, filterForSport(sport)),
+    })
     persist(get())
   },
 
@@ -162,7 +169,12 @@ export const useRunStore = create<RunStore>()((set, get) => ({
             if (snap.status === 'finished' && !snap.uploadId) {
               snap.uploadId = uuid4()
             }
-            useRunStore.setState({ ...idleSnapshot, ...snap })
+            useRunStore.setState({
+              ...idleSnapshot,
+              ...snap,
+              // Snapshots from before the jump/clock rules lack those fields.
+              distance: { ...initialDistanceState, ...snap.distance },
+            })
             persist(useRunStore.getState())
           }
         } catch {

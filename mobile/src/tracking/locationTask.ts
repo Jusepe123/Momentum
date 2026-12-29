@@ -21,6 +21,7 @@ TaskManager.defineTask(LOCATION_TASK, async ({ data, error }) => {
     console.warn('[locationTask]', error.message)
     return
   }
+  const arrivedAt = Date.now()
   const locations = (data as LocationTaskData | undefined)?.locations ?? []
   if (locations.length === 0) return
 
@@ -33,8 +34,11 @@ TaskManager.defineTask(LOCATION_TASK, async ({ data, error }) => {
     longitude: l.coords.longitude,
     accuracy: l.coords.accuracy ?? null,
     timestamp: l.timestamp,
+    speed: l.coords.speed ?? null,
+    altitude: l.coords.altitude ?? null,
+    altitudeAccuracy: l.coords.altitudeAccuracy ?? null,
   }))
-  useRunStore.getState().ingest(points)
+  useRunStore.getState().ingest(points, arrivedAt)
 
   // Keep the shade notification live (works with the screen off — this task
   // runs in background/headless JS). Paused updates happen in recorder.ts.

@@ -4,6 +4,7 @@ import { useRunStore } from '../../tracking/store'
 import { activeElapsedMs } from '../../lib/geo/elapsed'
 import { formatElapsed, formatKm, formatPace, formatSpeedKmH } from '../../lib/format'
 import { addPending, removePending, type PendingRun } from '../../upload/pending'
+import { deleteTrack } from '../../tracking/trackStore'
 import { uploadRun } from '../../upload/uploadRun'
 import { Button, ErrorText, Input } from '../../components/ui'
 import { colors, fonts } from '../../theme'
@@ -18,7 +19,9 @@ const EFFORT_LEVELS = [
 
 export function SummaryScreen() {
   const segments = useRunStore((s) => s.segments)
-  const distanceM = useRunStore((s) => s.distance.totalM)
+  const distance = useRunStore((s) => s.distance)
+  const distanceM = distance.totalM
+  const trackKey = useRunStore((s) => s.trackKey)
   const dateLocal = useRunStore((s) => s.dateLocal)
   const sport = useRunStore((s) => s.sport)
   // Assigned by the store at finish() and persisted in the snapshot, so a
@@ -51,6 +54,13 @@ export function SummaryScreen() {
       distanceM,
       rpe,
       notes,
+      trackKey,
+      trackStats: {
+        ...distance.stats,
+        clockOffsetMs: distance.clockOffsetMs,
+        segments,
+        distanceM,
+      },
     }
     try {
       // Queue first: a crash or dead network mid-upload must never lose the run.
@@ -75,6 +85,7 @@ export function SummaryScreen() {
         style: 'destructive',
         onPress: () => {
           if (uploadId) void removePending(uploadId)
+          if (trackKey) void deleteTrack(trackKey)
           reset()
         },
       },
