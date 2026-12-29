@@ -76,11 +76,6 @@ export async function startRecording(sport: RecorderSport): Promise<StartResult>
   return { ok: true }
 }
 
-/** Back-compat wrapper for the run recorder. */
-export function startRun(): Promise<StartResult> {
-  return startRecording('run')
-}
-
 /** Pause leaves the GPS/foreground service running on purpose — restarting an
  *  FGS from the background is unreliable; the store ignores fixes taken while
  *  paused. */
